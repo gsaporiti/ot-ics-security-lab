@@ -55,8 +55,7 @@ Due VM su una rete NAT isolata di VirtualBox. L'unico collegamento è Modbus TCP
 sulla porta 502, **senza autenticazione né cifratura**: è lì che si concentra la
 debolezza sfruttata nel lab.
 
-> 📸 Aggiungi i tuoi screenshot in `docs/images/` (schema, il Write Coil in
-> Wireshark, l'HMI FUXA) e richiamali qui.
+![Il lab in azione: l'HMI FUXA a sinistra, Wireshark che cattura il Write Single Coil (ff00) non autenticato a destra](docs/images/fuxa-wireshark-write-coil.png)
 
 ---
 
@@ -155,6 +154,8 @@ Property**:
 Salva il progetto e passa al runtime (**Play**). Accendendo l'interruttore il
 livello sale, spegnendolo scende: la catena PLC–HMI funziona end-to-end.
 
+![Schermata operatore FUXA in runtime: l'interruttore della pompa e il livello del serbatoio](docs/images/fuxa-hmi.png)
+
 ---
 
 ## Fase 3 — Analisi del traffico
@@ -187,6 +188,8 @@ Espandendo il livello Modbus si leggono i campi in chiaro:
 Tre campi bastano per capire qualunque comando Modbus: cosa fa, su quale
 indirizzo, con quale valore. Nessuna autenticazione, nessuna cifratura.
 
+![Wireshark decodifica un Write Single Coil: Function Code 5, Reference Number 0, Data ff00 — il comando pompa-ON in chiaro](docs/images/wireshark-write-coil.png)
+
 ---
 
 ## Fase 4 — Attacco non autenticato
@@ -209,6 +212,8 @@ risultato è visibile su tre fronti:
 
 Il PLC esegue il comando dell'attaccante come quello dell'operatore, perché non
 ha modo di distinguerli.
+
+![attack.py in esecuzione su Kali: scrive il coil 0 ON, legge il livello che sale, poi OFF](docs/images/attack-terminal.png)
 
 ---
 
