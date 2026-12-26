@@ -5,7 +5,7 @@
 > un'HMI che lo supervisiona, l'analisi del traffico in tempo reale e un attacco
 > non autenticato che comanda l'impianto scavalcando l'operatore.
 
-**Autore:** Z0V · **Stack:** 100% open source · **Ambiente:** lab VirtualBox isolato
+**Autore:** Gaetano Saporiti · **Stack:** 100% open source · **Ambiente:** lab VirtualBox isolato
 
 🇬🇧 English version: [README.md](README.md)
 
@@ -247,4 +247,4 @@ sicure come Modbus/TCP Security con TLS.
 
 ---
 
-**Z0V** — Offensive Security · OT/ICS
+**Gaetano Saporiti** — Offensive Security · OT/ICS

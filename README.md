@@ -5,7 +5,7 @@
 > an HMI supervising it, live traffic analysis, and an unauthenticated
 > attack that commands the plant while bypassing the operator.
 
-**Author:** Z0V · **Stack:** 100% open source · **Environment:** isolated VirtualBox lab
+**Author:** Gaetano Saporiti · **Stack:** 100% open source · **Environment:** isolated VirtualBox lab
 
 🇮🇹 Versione italiana: [README.it.md](README.it.md)
 
@@ -285,4 +285,4 @@ Planned next chapters for this repo:
 
 ---
 
-**Z0V** — Offensive Security · OT/ICS
+**Gaetano Saporiti** — Offensive Security · OT/ICS
