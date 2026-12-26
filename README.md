@@ -1,0 +1,288 @@
+# OT/ICS Security Lab — Modbus: PLC, HMI & Unauthenticated Attack
+
+> A hands-on OT/ICS lab built from scratch to demonstrate the structural
+> insecurity of the Modbus protocol: a PLC controlling a physical process,
+> an HMI supervising it, live traffic analysis, and an unauthenticated
+> attack that commands the plant while bypassing the operator.
+
+**Author:** Z0V · **Stack:** 100% open source · **Environment:** isolated VirtualBox lab
+
+🇮🇹 Versione italiana: [README.it.md](README.it.md)
+
+---
+
+## ⚠️ Disclaimer
+
+This project runs entirely in an **isolated, virtualized lab** and is intended
+for **educational and defensive research purposes only**. Do not use these
+techniques against systems you do not own or are not authorized to test.
+Attacking real industrial control systems is illegal and dangerous.
+
+---
+
+## Table of contents
+
+1. [Overview](#overview)
+2. [Architecture](#architecture)
+3. [Tech stack](#tech-stack)
+4. [Phase 1 — Building the PLC](#phase-1--building-the-plc)
+5. [Phase 2 — HMI & supervision](#phase-2--hmi--supervision)
+6. [Phase 3 — Traffic analysis](#phase-3--traffic-analysis)
+7. [Phase 4 — Unauthenticated attack](#phase-4--unauthenticated-attack)
+8. [Security findings](#security-findings)
+9. [Skills demonstrated](#skills-demonstrated)
+10. [Roadmap](#roadmap)
+
+---
+
+## Overview
+
+In industrial environments (OT, Operational Technology), PLCs control physical
+machinery while HMIs let operators supervise them. Many of these systems speak
+protocols designed decades ago for isolated, trusted networks — not for
+security. Modbus is the most widespread example.
+
+The goal of this lab was to go from theory to practice: not to read that
+"Modbus is insecure", but to **prove it** by building the plant and attacking it.
+
+The simulated process is deliberately simple but realistic: a **tank with a
+pump**. When the pump is ON the level rises; when it is OFF it drains. This
+makes the effect of every command — legitimate or malicious — immediately
+visible.
+
+Three things are demonstrated end-to-end:
+
+- **Build** — a working PLC (OpenPLC) running process logic, plus an HMI/SCADA
+  (FUXA) that commands it over Modbus TCP.
+- **Analyze** — capturing and interpreting Modbus traffic with Wireshark at the
+  packet level (function codes, coils, registers, query/response).
+- **Attack** — commanding the PLC directly from an attacker machine (Kali) with
+  a Python script, bypassing the HMI entirely.
+
+---
+
+## Architecture
+
+```
+  ┌─────────────────────────────┐              ┌─────────────────────────────┐
+  │  Kali Linux — 10.0.2.7      │              │  Ubuntu Server — 10.0.2.4   │
+  │  Attacker + HMI workstation │              │  OpenPLC — PLC runtime      │
+  │                             │  Modbus TCP  │  Tank logic (Structured Text)│
+  │  • FUXA   (HMI/SCADA)       │◄────:502────►│  Modbus server :502          │
+  │  • Wireshark (analysis)     │  cleartext,  │                             │
+  │  • pymodbus  (attack)       │  no auth     │        │                    │
+  └─────────────────────────────┘              │        ▼                    │
+                                               │  Process: tank + pump       │
+                                               └─────────────────────────────┘
+```
+
+Two VMs on an isolated VirtualBox NAT network. The only link between them is
+Modbus TCP on port 502 — with **no authentication and no encryption**. That is
+where the weakness exploited in this lab lives.
+
+> 📸 Add your own screenshots to `docs/images/` (architecture, the Write Coil in
+> Wireshark, the FUXA HMI) and reference them here.
+
+---
+
+## Tech stack
+
+| Component            | Software                        | Role                                      |
+|----------------------|---------------------------------|-------------------------------------------|
+| Virtualization       | VirtualBox                      | Two VMs on an isolated NAT network        |
+| PLC                  | OpenPLC v3                      | Runs process logic, exposes Modbus server |
+| Control logic        | Structured Text (IEC 61131-3)   | Tank/pump program                         |
+| HMI / SCADA          | FUXA                            | Operator supervision and control          |
+| Traffic analysis     | Wireshark                       | Capture and decode Modbus packets         |
+| Attack               | Python + pymodbus               | Direct PLC command over Modbus            |
+| Attacker OS          | Kali Linux                      | Offensive workstation                     |
+| PLC host OS          | Ubuntu Server 24.04 LTS         | OpenPLC runtime host                       |
+
+---
+
+## Phase 1 — Building the PLC
+
+Install OpenPLC on the Ubuntu VM (compiles the runtime and registers a systemd
+service):
+
+```bash
+sudo apt update && sudo apt install -y git
+git clone https://github.com/thiagoralves/OpenPLC_v3.git
+cd OpenPLC_v3
+./install.sh linux
+```
+
+The web UI answers on port `8080` (default creds `openplc`/`openplc`). In
+**Settings**, make sure the **Modbus Server** is enabled on port `502` — this is
+what exposes the PLC variables on the network.
+
+The process is described in a **Structured Text** program
+([`src/pompa.st`](src/pompa.st)):
+
+```
+PROGRAM prog0
+  VAR
+    pompa AT %QX0.0 : BOOL;
+    livello AT %QW0 : INT;
+  END_VAR
+  IF pompa AND livello < 1000 THEN
+    livello := livello + 1;
+  ELSIF NOT pompa AND livello > 0 THEN
+    livello := livello - 1;
+  END_IF;
+END_PROGRAM
+```
+
+The two variables are the points the HMI (and later the attacker) reads and
+writes over Modbus:
+
+- `pompa` — a **coil** (`%QX0.0`), on/off bit: the actuator.
+- `livello` — a **holding register** (`%QW0`), integer 0–1000: the process value.
+
+Upload the program in the web UI, compile it, and start it with **Start PLC**.
+
+---
+
+## Phase 2 — HMI & supervision
+
+Install FUXA (the HMI/SCADA) as a Docker container on Kali:
+
+```bash
+sudo apt install -y docker.io
+sudo systemctl enable --now docker
+sudo docker run -d -p 1881:1881 --name fuxa frangoteam/fuxa:latest
+```
+
+In the FUXA editor (`http://localhost:1881/editor`), configure the connection to
+the PLC as a **Modbus TCP** device pointing at `10.0.2.4:502`, Slave ID 1,
+polling 1 s. The Modbus driver is installed once from the **Plugins** page.
+
+**Create the two tags.** From the OpenPLC connection, open the device tag list
+and use the **+** button to add one tag at a time in the **Tag Property** window:
+
+| Tag     | Register          | Type   | Address offset |
+|---------|-------------------|--------|----------------|
+| pompa   | Coil Status       | Bool   | `1`            |
+| livello | Holding Registers | Int16  | `1`            |
+
+> **Off-by-one note:** in the Tag Property window the **Address offset starts at
+> 1, not 0**. So PLC coil 0 and holding register 0 are entered here as `1`. If
+> values don't read, this is almost always the cause — try `1` or `0`.
+
+**Build the operator screen.** In the editor:
+
+1. **Switch (pump)** — drag a **Switch** from the Controls panel onto the canvas.
+   Select it → **Property** (under Interactivity) → set **Tag** to OpenPLC →
+   `pompa`, with Off Value `0` and On Value `1`.
+2. **Indicator (level)** — drag a numeric output element. In **Property** (Output
+   settings), on the **Value** row click the link icon and select OpenPLC →
+   `livello`.
+
+Save the project and switch to runtime (**Play**). Toggling the switch makes the
+level rise and fall: the PLC–HMI chain works end-to-end. Every toggle generates a
+Modbus command — exactly what we analyze and then replicate.
+
+---
+
+## Phase 3 — Traffic analysis
+
+Start Wireshark on Kali and apply the `modbus` display filter:
+
+```bash
+sudo wireshark
+```
+
+`10.0.2.7` (HMI) polls `10.0.2.4` (PLC) once per second. Each exchange is a
+**Query** (master) + **Response** (PLC) pair:
+
+- `Func 3 — Read Holding Registers`: the HMI reads the level.
+- `Func 1 — Read Coils`: the HMI reads the pump state.
+
+Isolate the write command with:
+
+```
+modbus.func_code == 5
+```
+
+Toggling the switch in FUXA produces a **Write Single Coil (Func 5)**. Expanding
+the Modbus layer shows the fields in cleartext:
+
+- **Function Code**: 5 (Write Single Coil) — the operation type.
+- **Reference Number**: 0 — which coil (the pump).
+- **Data**: `ff00` = ON, `0000` = OFF — the commanded value.
+
+Three fields are enough to understand any Modbus command: what it does, on which
+address, with which value. No authentication, no encryption — anyone on the
+network can read *and* replay these packets.
+
+---
+
+## Phase 4 — Unauthenticated attack
+
+Command the PLC directly from Kali, bypassing the HMI entirely
+([`src/attack.py`](src/attack.py)):
+
+```bash
+pip install pymodbus --break-system-packages
+python3 src/attack.py
+```
+
+The script turns the pump ON, reads the level as it rises, then turns it OFF.
+The result is visible on three fronts at once:
+
+- **Kali terminal** — the script writes the coil and reads the rising level.
+- **FUXA** — the operator's switch changes state "on its own" and the level
+  moves, without anyone touching the HMI.
+- **Wireshark** — the script's `Write Single Coil` packets appear, with
+  `Data: ff00`/`0000`, **identical** to the legitimate HMI's.
+
+The PLC executes the attacker's command exactly like the operator's, because it
+has no way to tell them apart.
+
+---
+
+## Security findings
+
+The lab highlights the structural weaknesses of Modbus — the same ones that make
+OT security critical in the real world:
+
+- **No authentication** — the PLC executes any command arriving on port 502.
+- **No encryption** — commands and measurements travel in cleartext.
+- **No integrity** — the PLC cannot tell a legitimate command from an injected one.
+- **Physical process exposure** — a single unauthenticated packet can change the
+  state of a real actuator (here a pump; in the field, valves, motors, breakers).
+
+Real-world countermeasures live *around* the protocol, not inside it: IT/OT
+network segmentation (Purdue model), industrial firewalls, passive ICS traffic
+monitoring, and secure variants such as Modbus/TCP Security with TLS.
+
+---
+
+## Skills demonstrated
+
+- **OT/ICS security** — PLC–HMI control chain, master/slave model, Modbus weaknesses.
+- **Industrial protocols** — reading Modbus TCP at the packet level.
+- **Traffic analysis** — Wireshark capture and protocol/function filtering.
+- **Offensive security for OT** — unauthenticated PLC commands with Python/pymodbus.
+- **Lab engineering** — isolated virtualized environment with VirtualBox, Linux, Docker.
+- **Automation & scripting** — Python, PLC programming in Structured Text (IEC 61131-3).
+
+---
+
+## Roadmap
+
+Planned next chapters for this repo:
+
+- [ ] **Replay attack** — resend a captured packet with `tcpreplay`/Scapy instead
+  of regenerating it.
+- [ ] **False data injection** — write fake values into the `livello` register to
+  deceive what the operator sees on the HMI.
+- [ ] **Register enumeration** — map an unknown PLC by reading all registers.
+- [ ] **Realism** — add a second PLC, the Siemens S7 protocol, or replace the
+  simulator with GRFICSv2.
+- [ ] **Defense** — segmentation with pfSense and ICS detection rules
+  (Suricata/Zeek).
+
+---
+
+**Z0V** — Offensive Security · OT/ICS
