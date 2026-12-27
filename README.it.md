@@ -217,6 +217,44 @@ ha modo di distinguerli.
 
 ---
 
+## Fase 5 — False Data Injection (capitolo 2)
+
+Comandare l'impianto è solo metà del pericolo. L'attacco più insidioso è
+ingannare l'operatore su cosa stia davvero facendo il processo. L'operatore
+sorveglia il livello tramite l'holding register 0, quindi l'attaccante inchioda
+quel registro a un valore falso e rassicurante mentre la pompa è realmente
+accesa. Il serbatoio si starebbe riempiendo verso l'overflow, ma l'HMI mostra un
+livello stabile e innocuo. La sala di controllo è cieca. È il pattern di
+inganno dell'HMI al cuore di attacchi come Stuxnet
+([`src/false_data_injection.py`](src/false_data_injection.py)):
+
+```bash
+python3 src/false_data_injection.py
+```
+
+**Sottigliezza tecnica (e perché conta):** il PLC ricalcola il livello ad ogni
+ciclo di scansione (~100 ms), quindi una singola scrittura viene subito
+sovrascritta. Per tenere il valore falso l'attaccante lo re-inietta in un loop
+serrato, più veloce della scansione — quel loop *è* la tecnica. Scrivere un
+registro usa la Modbus **Function Code 6 (Write Single Register)**, diversa dalla
+Func 5 del coil.
+
+Cosa osservi:
+
+- **FUXA** — il livello si blocca sul valore falso (`200`) mentre la pompa gira;
+  l'operatore vede una lettura calma e sicura, scollegata dalla realtà.
+- **Wireshark** (filtro `modbus.func_code == 6`) — un flusso fitto di pacchetti
+  Write Single Register con il valore `200` (`0x00C8`).
+
+![False data injection: FUXA mostra un livello falso e fermo a 200 (sinistra) mentre Wireshark cattura il flusso di pacchetti Write Single Register (destra)](docs/images/fdi-injection.png)
+
+![Wireshark decodifica un Write Single Register: Function Code 6, Register 0 = 200 — il livello falso iniettato](docs/images/fdi-wireshark.png)
+
+La lezione: quando l'operatore sorveglia un valore controllato dall'attaccante,
+l'HMI diventa un rischio invece di una garanzia.
+
+---
+
 ## Vulnerabilità dimostrate
 
 - **Nessuna autenticazione** — il PLC esegue qualsiasi comando sulla porta 502.
@@ -244,8 +282,8 @@ sicure come Modbus/TCP Security con TLS.
 
 ## Roadmap
 
+- [x] **False data injection** — valori falsi scritti nel registro `livello` per ingannare l'HMI.
 - [ ] **Replay attack** — rimandare un pacchetto catturato con `tcpreplay`/Scapy.
-- [ ] **False data injection** — scrivere valori falsi nel registro `livello`.
 - [ ] **Enumeration** — mappare un PLC leggendone tutti i registri.
 - [ ] **Realismo** — secondo PLC, protocollo Siemens S7, o GRFICSv2.
 - [ ] **Difesa** — segmentazione con pfSense e regole ICS (Suricata/Zeek).

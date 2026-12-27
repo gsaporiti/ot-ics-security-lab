@@ -246,6 +246,43 @@ has no way to tell them apart.
 
 ---
 
+## Phase 5 — False Data Injection (chapter 2)
+
+Commanding the plant is only half the danger. The more insidious attack is
+deceiving the operator about what the process is really doing. The operator
+monitors the tank level through holding register 0 — so the attacker pins that
+register to a fake, reassuring value while the pump is actually running. The
+tank would really be filling toward overflow, but the HMI shows a stable,
+safe-looking level. The control room is blind. This is the HMI-deception
+pattern at the core of attacks like Stuxnet
+([`src/false_data_injection.py`](src/false_data_injection.py)):
+
+```bash
+python3 src/false_data_injection.py
+```
+
+**Technical nuance (and why it matters):** the PLC recomputes the level every
+scan cycle (~100 ms), so a single write is immediately overwritten. To hold the
+fake value the attacker re-injects it in a tight loop, faster than the scan —
+that loop *is* the technique. Writing a register uses Modbus **Function Code 6
+(Write Single Register)**, distinct from the coil's Func 5.
+
+What you observe:
+
+- **FUXA** — the level freezes at the fake value (`200`) while the pump runs; the
+  operator sees a calm, safe reading disconnected from reality.
+- **Wireshark** (filter `modbus.func_code == 6`) — a dense stream of Write Single
+  Register packets carrying `200` (`0x00C8`).
+
+![False data injection: FUXA shows a frozen fake level of 200 (left) while Wireshark captures the stream of Write Single Register packets (right)](docs/images/fdi-injection.png)
+
+![Wireshark decoding a Write Single Register: Function Code 6, Register 0 = 200 — the injected fake level](docs/images/fdi-wireshark.png)
+
+The lesson: when the operator monitors a value the attacker controls, the HMI
+becomes a liability instead of a safeguard.
+
+---
+
 ## Security findings
 
 The lab highlights the structural weaknesses of Modbus — the same ones that make
@@ -276,12 +313,12 @@ monitoring, and secure variants such as Modbus/TCP Security with TLS.
 
 ## Roadmap
 
-Planned next chapters for this repo:
+Chapters for this repo:
 
+- [x] **False data injection** — fake values written into the `livello` register
+  to deceive what the operator sees on the HMI.
 - [ ] **Replay attack** — resend a captured packet with `tcpreplay`/Scapy instead
   of regenerating it.
-- [ ] **False data injection** — write fake values into the `livello` register to
-  deceive what the operator sees on the HMI.
 - [ ] **Register enumeration** — map an unknown PLC by reading all registers.
 - [ ] **Realism** — add a second PLC, the Siemens S7 protocol, or replace the
   simulator with GRFICSv2.
