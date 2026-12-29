@@ -1,0 +1,41 @@
+# OT/ICS Security Lab - Custom Suricata rules for Modbus TCP
+# Detection for the attacks demonstrated in this repo.
+#
+# These rules match the raw TCP payload (no Modbus app-layer parser required),
+# which keeps them portable across Suricata builds and shows the protocol at
+# the byte level.
+#
+# Modbus TCP ADU layout, per request packet:
+#   bytes 0-1  Transaction Identifier
+#   bytes 2-3  Protocol Identifier  (0x0000 = Modbus)   <- we anchor on this
+#   bytes 4-5  Length
+#   byte  6    Unit Identifier
+#   byte  7    Function Code                             <- we match this
+#   byte  8+   Data
+#
+# Detection logic:
+#   In this lab the legitimate HMI only READS the level register (Func 3) and
+#   WRITES the pump coil (Func 5) on operator action. It NEVER writes the level
+#   register. Therefore:
+#     - Any Write Single/Multiple Register (Func 6 / 16) == false data injection.
+#     - A burst of Write Single Coil (Func 5) == scripted command attack.
+#
+# Run (live):
+#   sudo suricata -i eth0 -S detection/ot-modbus.rules -l /var/log/suricata
+# Then launch the attacks and watch /var/log/suricata/fast.log
+
+# --- False Data Injection -------------------------------------------------
+# Write Single Register (Func 6) - the HMI never writes a register.
+alert tcp any any -> any 502 (msg:"OT LAB - Modbus False Data Injection (Write Single Register)"; flow:to_server,established; content:"|00 00|"; offset:2; depth:2; content:"|06|"; offset:7; depth:1; classtype:attempted-admin; sid:1000001; rev:1;)
+
+# Write Multiple Registers (Func 16 = 0x10) - multi-register variant.
+alert tcp any any -> any 502 (msg:"OT LAB - Modbus False Data Injection (Write Multiple Registers)"; flow:to_server,established; content:"|00 00|"; offset:2; depth:2; content:"|10|"; offset:7; depth:1; classtype:attempted-admin; sid:1000002; rev:1;)
+
+# --- Unauthorized / scripted command --------------------------------------
+# A single Write Single Coil is a normal operator action; a burst is a script.
+# detection_filter fires after more than 5 writes within 10 s from one source.
+alert tcp any any -> any 502 (msg:"OT LAB - Modbus Write Single Coil burst (scripted command)"; flow:to_server,established; content:"|00 00|"; offset:2; depth:2; content:"|05|"; offset:7; depth:1; detection_filter:track by_src, count 5, seconds 10; classtype:attempted-admin; sid:1000003; rev:1;)
+
+# --- Visibility (low priority) --------------------------------------------
+# Log every single coil write so commands can be correlated during analysis.
+alert tcp any any -> any 502 (msg:"OT LAB - Modbus Write Single Coil observed"; flow:to_server,established; content:"|00 00|"; offset:2; depth:2; content:"|05|"; offset:7; depth:1; classtype:not-suspicious; priority:3; sid:1000004; rev:1;)

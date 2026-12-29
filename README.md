@@ -283,6 +283,48 @@ becomes a liability instead of a safeguard.
 
 ---
 
+## Phase 6 — Detection (chapter 3)
+
+Attacking is only half the job. For an OT role, the real value is being able to
+**detect** the attack. This phase adds a **Suricata** IDS with custom Modbus
+rules that fire on the exact attacks demonstrated above
+([`detection/ot-modbus.rules`](detection/ot-modbus.rules)).
+
+**Detection logic.** In this lab the legitimate HMI only *reads* the level
+register (Func 3) and *writes* the pump coil (Func 5) on operator action — it
+**never writes a register**. That gives two clean signals:
+
+- Any **Write Single/Multiple Register (Func 6 / 16)** → false data injection.
+- A **burst of Write Single Coil (Func 5)** → scripted command (vs. an
+  occasional operator toggle), caught with a rate threshold.
+
+**Byte-level matching.** The rules match the raw TCP payload instead of relying
+on the Modbus app-layer parser: the Modbus **Function Code sits at byte 7** of
+every request (after the MBAP header). This keeps the rules portable across
+Suricata builds and shows the protocol at the byte level.
+
+Run Suricata on the lab interface with the custom rules:
+
+```bash
+sudo suricata -i eth0 -S detection/ot-modbus.rules -l /var/log/suricata
+tail -f /var/log/suricata/fast.log
+```
+
+Then launch the attacks and watch the alerts fire:
+
+- `src/false_data_injection.py` → **False Data Injection (Write Single Register)**
+- `src/command_flood.py` → **Write Single Coil burst (scripted command)**
+- `src/attack.py` → **Write Single Coil observed**
+
+![False data injection detected: false_data_injection.py on the left, Suricata firing a stream of Write Single Register alerts on the right](docs/images/detection-combo.png)
+
+![Command flooding detected: command_flood.py on the left, Suricata firing the Write Single Coil burst alert on the right](docs/images/command-flood-detection.png)
+
+This closes the loop: **attack → detection**. The same lab that proves Modbus is
+insecure also shows how a defender gains visibility over it.
+
+---
+
 ## Security findings
 
 The lab highlights the structural weaknesses of Modbus — the same ones that make
@@ -306,6 +348,7 @@ monitoring, and secure variants such as Modbus/TCP Security with TLS.
 - **Industrial protocols** — reading Modbus TCP at the packet level.
 - **Traffic analysis** — Wireshark capture and protocol/function filtering.
 - **Offensive security for OT** — unauthenticated PLC commands with Python/pymodbus.
+- **Detection engineering** — Suricata IDS with custom byte-level Modbus rules.
 - **Lab engineering** — isolated virtualized environment with VirtualBox, Linux, Docker.
 - **Automation & scripting** — Python, PLC programming in Structured Text (IEC 61131-3).
 
@@ -317,13 +360,14 @@ Chapters for this repo:
 
 - [x] **False data injection** — fake values written into the `livello` register
   to deceive what the operator sees on the HMI.
+- [x] **Detection** — Suricata IDS with custom Modbus rules that catch the
+  attacks above.
 - [ ] **Replay attack** — resend a captured packet with `tcpreplay`/Scapy instead
   of regenerating it.
 - [ ] **Register enumeration** — map an unknown PLC by reading all registers.
 - [ ] **Realism** — add a second PLC, the Siemens S7 protocol, or replace the
   simulator with GRFICSv2.
-- [ ] **Defense** — segmentation with pfSense and ICS detection rules
-  (Suricata/Zeek).
+- [ ] **Defense** — network segmentation with pfSense.
 
 ---
 
