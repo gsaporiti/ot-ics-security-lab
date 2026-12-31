@@ -325,6 +325,56 @@ insecure also shows how a defender gains visibility over it.
 
 ---
 
+## Phase 7 — Replay attack (chapter 4)
+
+The previous attacks crafted Modbus commands from scratch. A replay attack is
+simpler and, in some ways, more alarming: the attacker does not need to
+understand the protocol at all. Sniffing the wire is enough to **capture** a
+legitimate command and **resend the same bytes** later. Modbus/TCP has no
+authentication, no session, and no anti-replay protection, so the PLC accepts
+the replayed command exactly like the original
+([`src/replay_attack.py`](src/replay_attack.py)).
+
+Capture a legitimate pump command with `tcpdump` while the operator toggles the
+switch in FUXA:
+
+```bash
+sudo tcpdump -i eth0 'tcp port 502' -w capture.pcap
+```
+
+Then replay the captured write frames against the PLC:
+
+```bash
+python3 src/replay_attack.py capture.pcap --repeat 20 --delay 0.3
+```
+
+The script reads the pcap, extracts every Modbus write frame sent to port 502
+(Func 5/6/15/16), and resends the raw application bytes over a **fresh TCP
+connection** — rewriting only the 2-byte MBAP Transaction Identifier. The pump
+toggles in FUXA with nobody touching the HMI: the operator's own command,
+recorded and played back by an attacker.
+
+**Why not plain `tcpreplay`?** A layer-2 replay would resend the stale TCP
+handshake too, and the PLC rejects packets with outdated sequence numbers.
+Replaying a protocol that runs over TCP means replaying the **application
+payload** over a new connection — which is exactly what the script does.
+
+**What the capture shows.** Filtering the pcap with `modbus.func_code == 5`
+reveals the captured writes alternating `Data: ff00` (coil ON) and `Data: 0000`
+(coil OFF) — the operator's ON/OFF toggles. Wireshark lists both queries and
+responses; only the queries to port 502 are real commands, and those are what
+the script replays.
+
+![Replay in action: replay_attack.py resending the captured Write Single Coil frames (right) while the pump switches ON in FUXA with nobody at the HMI (left)](docs/images/replay-combo.png)
+
+![Wireshark decoding a captured frame: Write Single Coil (Func 5), Data ff00 — the pump-ON command the attacker replays byte-for-byte](docs/images/replay-wireshark.png)
+
+The lesson: without session authentication or anti-replay, simply recording and
+resending traffic is a working attack. This is why OT defenses rely on network
+controls and monitoring rather than on the protocol itself.
+
+---
+
 ## Security findings
 
 The lab highlights the structural weaknesses of Modbus — the same ones that make
@@ -362,7 +412,7 @@ Chapters for this repo:
   to deceive what the operator sees on the HMI.
 - [x] **Detection** — Suricata IDS with custom Modbus rules that catch the
   attacks above.
-- [ ] **Replay attack** — resend a captured packet with `tcpreplay`/Scapy instead
+- [x] **Replay attack** — resend a captured packet with `tcpreplay`/Scapy instead
   of regenerating it.
 - [ ] **Register enumeration** — map an unknown PLC by reading all registers.
 - [ ] **Realism** — add a second PLC, the Siemens S7 protocol, or replace the

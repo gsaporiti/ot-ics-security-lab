@@ -297,6 +297,56 @@ l'insicurezza di Modbus mostra anche come un difensore ne ottiene visibilità.
 
 ---
 
+## Fase 7 — Replay attack (capitolo 4)
+
+Gli attacchi precedenti costruivano i comandi Modbus da zero. Il replay attack è
+più semplice e, per certi versi, più inquietante: l'attaccante non deve nemmeno
+capire il protocollo. Gli basta annusare la rete per **catturare** un comando
+legittimo e **rimandare gli stessi byte** più tardi. Modbus/TCP non ha
+autenticazione, né sessione, né protezione anti-replay, quindi il PLC accetta il
+comando riprodotto esattamente come l'originale
+([`src/replay_attack.py`](src/replay_attack.py)).
+
+Cattura un comando legittimo della pompa con `tcpdump` mentre l'operatore aziona
+l'interruttore in FUXA:
+
+```bash
+sudo tcpdump -i eth0 'tcp port 502' -w capture.pcap
+```
+
+Poi rimanda le frame di scrittura catturate contro il PLC:
+
+```bash
+python3 src/replay_attack.py capture.pcap --repeat 20 --delay 0.3
+```
+
+Lo script legge il pcap, estrae ogni frame Modbus di scrittura verso la porta 502
+(Func 5/6/15/16) e rispedisce i byte applicativi grezzi su una **nuova
+connessione TCP**, riscrivendo solo i 2 byte del Transaction Identifier MBAP. La
+pompa commuta in FUXA senza che nessuno tocchi l'HMI: il comando dell'operatore,
+registrato e riprodotto da un attaccante.
+
+**Perché non `tcpreplay` puro?** Un replay a livello 2 rimanderebbe anche il
+vecchio handshake TCP, e il PLC rifiuta i pacchetti con sequence number stantii.
+Riprodurre un protocollo che gira su TCP significa riprodurre il **payload
+applicativo** su una connessione nuova — ed è esattamente ciò che fa lo script.
+
+**Cosa mostra la cattura.** Filtrando il pcap con `modbus.func_code == 5` si
+vedono le scritture catturate che alternano `Data: ff00` (coil ON) e `Data: 0000`
+(coil OFF): i click ON/OFF dell'operatore. Wireshark elenca sia le query sia le
+risposte; solo le query verso la porta 502 sono comandi veri, ed è ciò che lo
+script riproduce.
+
+![Replay in azione: replay_attack.py rispedisce le frame Write Single Coil catturate (destra) mentre la pompa si accende in FUXA senza nessuno all'HMI (sinistra)](docs/images/replay-combo.png)
+
+![Wireshark decodifica una frame catturata: Write Single Coil (Func 5), Data ff00 — il comando pompa-ON che l'attaccante riproduce byte per byte](docs/images/replay-wireshark.png)
+
+La lezione: senza autenticazione di sessione o anti-replay, registrare e
+rimandare il traffico è già un attacco funzionante. Per questo le difese OT si
+basano su controlli di rete e monitoraggio, non sul protocollo.
+
+---
+
 ## Vulnerabilità dimostrate
 
 - **Nessuna autenticazione** — il PLC esegue qualsiasi comando sulla porta 502.
@@ -327,7 +377,7 @@ sicure come Modbus/TCP Security con TLS.
 
 - [x] **False data injection** — valori falsi scritti nel registro `livello` per ingannare l'HMI.
 - [x] **Detection** — IDS Suricata con regole Modbus personalizzate che rilevano gli attacchi.
-- [ ] **Replay attack** — rimandare un pacchetto catturato con `tcpreplay`/Scapy.
+- [x] **Replay attack** — rimandare un pacchetto catturato con `tcpreplay`/Scapy.
 - [ ] **Enumeration** — mappare un PLC leggendone tutti i registri.
 - [ ] **Realismo** — secondo PLC, protocollo Siemens S7, o GRFICSv2.
 - [ ] **Difesa** — segmentazione di rete con pfSense.
